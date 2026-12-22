@@ -33,7 +33,7 @@ import           System.Environment (lookupEnv)
 import           Data.Maybe (fromMaybe)
 import           System.IO.Temp (withSystemTempDirectory)
 import           Data.List (dropWhileEnd, intercalate)
-import           Data.Char (isSpace)
+import           Data.Char (isAlphaNum, isAscii, isSpace, ord)
 import           Text.RawString.QQ (r)
 import qualified Text.Parsec as Parsec
 import qualified Text.Parsec.Pos as Parsec
@@ -50,7 +50,6 @@ import qualified Data.Text.IO as T
 import qualified Data.Text.Encoding as T
 import qualified Data.ByteString.Lazy as BSL
 import           Data.IORef
-import           System.IO.Unsafe (unsafePerformIO)
 import qualified Data.HashSet as HS
 import           Foreign.Ptr (Ptr)
 import           Data.Word
@@ -236,9 +235,20 @@ Aeson.deriveJSON Aeson.defaultOptions ''VerilogFileItem
 verbatimItem :: VerilogFileItem -> TH.DecsQ
 verbatimItem a = C.verbatim (T.unpack (T.decodeUtf8 (BSL.toStrict (Aeson.encode a))))
 
-{-# NOINLINE verilogModuleCounter #-}
-verilogModuleCounter :: IORef Int
-verilogModuleCounter = unsafePerformIO (newIORef 0)
+newtype VerilogModuleCount = VerilogModuleCount Int
+
+-- Qualify the per-module counter so separately compiled modules get
+-- distinct C symbols regardless of compilation order.
+verilogModuleName :: TH.Q String
+verilogModuleName = do
+  VerilogModuleCount moduleCount <- fromMaybe (VerilogModuleCount 0) <$> TH.getQ
+  TH.putQ (VerilogModuleCount (moduleCount + 1))
+  moduleName <- TH.loc_module <$> TH.location
+  return $ "_inline_verilog_" ++ concatMap escape moduleName ++ "_" ++ show moduleCount
+  where
+    escape character
+      | isAscii character && isAlphaNum character = [character]
+      | otherwise = "_" ++ show (ord character) ++ "z"
 
 data ModuleInfo = ModuleInfo
   { miName :: String
@@ -277,14 +287,13 @@ block :: TH.QuasiQuoter
 block = TH.QuasiQuoter
   { TH.quoteExp = \s -> do
       -- create C symbol name
-      modCount <- liftIO (atomicModifyIORef' verilogModuleCounter (\c -> (c + 1, c + 1)))
-      let modn = "_inline_verilog_" ++ show modCount
+      modn <- verilogModuleName
       -- parse verilog module and emit it in the file
       modu <- runParserInQ s (pModule modn)
       TH.addTopDecls =<< verbatimItem (VFIModule modu)
       -- create FFI type
       minfo <- moduleInfo modu
-      ffiImportName <- TH.newName . show =<< TH.newName "inline_verilog"
+      ffiImportName <- TH.newName modn
       let ffiTyp = foldr
             (\(_, ty, _) f -> TH.AppT (TH.AppT TH.ArrowT ty) f)
             (foldr
@@ -342,7 +351,8 @@ compileVerilog src = do
       (rootOut, _) <- invokeCommand verilator ["--getenv", "VERILATOR_ROOT"]
       return (dropWhileEnd isSpace (dropWhile isSpace rootOut))
     let svFile = tmpDir ++ "/src.sv"
-    writeFile svFile vsource
+    -- Verilator embeds the source filename in runtime diagnostics.
+    writeFile svFile ("`line 1 \"src.sv\" 0\n" ++ vsource)
     modsObjs <- fmap concat $ for minfos $ \minfo -> do
       let oFile = tmpDir ++ "/" ++ miName minfo ++ ".o"
       _ <- invokeCommand verilator ["--sv", svFile, "--top-module", miName minfo, "--cc", "--build", "--Mdir", tmpDir]
