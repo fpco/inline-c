@@ -9,7 +9,7 @@ module Language.C.Inline.FunPtr
   , uniqueFfiImportName
   ) where
 
-import           Data.Maybe (isJust)
+import           Data.Maybe (fromMaybe, isJust)
 import           Foreign.Ptr (FunPtr)
 import           System.Environment (lookupEnv)
 import qualified Language.Haskell.TH as TH
@@ -74,7 +74,13 @@ peekFunPtr hsTy = do
       TH.addTopDecls [dec]
       TH.varE ffiImportName
 
--- TODO absurdly, I need to 'newName' twice for things to work.  I found
--- this hack in language-c-inline.  Why is this?
+newtype FfiImportCount = FfiImportCount Int
+
+-- GHC records the base name of each top-level import in the interface.
+-- Keep it distinct within the module without embedding GHC's process-wide
+-- unique, which depends on what else has been compiled.
 uniqueFfiImportName :: TH.Q TH.Name
-uniqueFfiImportName = TH.newName . show =<< TH.newName "inline_c_ffi"
+uniqueFfiImportName = do
+  FfiImportCount count <- fromMaybe (FfiImportCount 0) <$> TH.getQ
+  TH.putQ (FfiImportCount (count + 1))
+  TH.newName ("inline_c_ffi_" ++ show count)

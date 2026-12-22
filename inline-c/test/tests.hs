@@ -20,6 +20,7 @@ import qualified Language.C.Inline.Unsafe as CU
 import qualified Language.C.Inline.Interruptible as CI
 import qualified Language.C.Inline.Internal as C
 import qualified Language.C.Inline.ContextSpec
+import qualified Language.C.Inline.FunPtr.Tests
 import qualified Language.C.Inline.ParseSpec
 import qualified Language.C.Types as C
 import qualified Language.C.Types.ParseSpec
@@ -45,6 +46,7 @@ main :: IO ()
 main = Hspec.hspec $ do
   Hspec.describe "Language.C.Types.Parse" Language.C.Types.ParseSpec.spec
   Hspec.describe "Language.C.Inline.Context" Language.C.Inline.ContextSpec.spec
+  Hspec.describe "Language.C.Inline.FunPtr" Language.C.Inline.FunPtr.Tests.spec
   Hspec.describe "Language.C.Inline.Parse" Language.C.Inline.ParseSpec.spec
   Hspec.describe "TH integration" $ do
     Hspec.it "inlineCode" $ do
